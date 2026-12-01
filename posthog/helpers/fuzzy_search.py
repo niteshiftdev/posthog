@@ -21,7 +21,7 @@ DEFAULT_SCORE_CUTOFF = 70.0
 _DEFAULT_SCORER = fuzz.WRatio
 
 
-def fuzzy_score(query: str, choice: str, *, scorer: Callable[..., float] = _DEFAULT_SCORER) -> int:
+def fuzzy_score(query: str, choice: str, *, scorer: Callable[..., float] = _DEFAULT_SCORER) -> float:
     """Similarity score (0-100) between ``query`` and ``choice``, case- and separator-insensitive."""
     return scorer(query, choice, processor=utils.default_process)
 
