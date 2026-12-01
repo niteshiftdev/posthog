@@ -1,6 +1,3 @@
-import re
-import json
-import math
 import time
 import random
 import datetime
@@ -10,11 +7,26 @@ from typing import TYPE_CHECKING, Any, Optional
 
 import pytz
 
-from ..objects import is_hog_callable, is_hog_closure, is_hog_error, new_hog_error, to_hog_interval
-from ..utils import HogVMException, _require_string, get_nested_value, like
+from ..objects import is_hog_callable, is_hog_closure, is_hog_error, new_hog_error
+from ..utils import HogVMException, like
+from .array import (
+    arrayPopBack,
+    arrayPopFront,
+    arrayPushBack,
+    arrayPushFront,
+    arrayReverse,
+    arrayReverseSort,
+    arraySort,
+    arrayStringConcat,
+    has,
+    indexOf,
+    keys,
+    range_fn,
+    values,
+)
 from .crypto import md5, sha1, sha1HmacChain, sha256, sha256HmacChain
 from .date import (
-    formatDateTime,
+    formatDateTime as formatDateTime,
     fromUnixTimestamp,
     fromUnixTimestampMilli,
     is_hog_date,
@@ -26,8 +38,84 @@ from .date import (
     toUnixTimestamp,
     toUnixTimestampMilli,
 )
+from .date_arithmetic import (
+    _formatDateTime,
+    addDays,
+    apply_interval_to_datetime as apply_interval_to_datetime,
+    date_add,
+    date_diff,
+    date_trunc,
+    extract,
+    today,
+    toIntervalDay,
+    toIntervalHour,
+    toIntervalMinute,
+    toIntervalMonth,
+    toMonth_fn,
+    toStartOfDay,
+    toStartOfHour,
+    toStartOfMonth,
+    toStartOfWeek,
+    toYear,
+    toYYYYMM,
+    trunc_to_unit as trunc_to_unit,
+)
 from .ip import isIPAddressInRange
+from .json import (
+    JSONExtractArrayRaw,
+    JSONExtractBool,
+    JSONExtractFloat,
+    JSONExtractGeneric,
+    JSONExtractInt,
+    JSONExtractString,
+    JSONHas,
+    JSONLength,
+    isValidJSON,
+    jsonParse,
+    jsonStringify,
+)
+from .logic import (
+    and_fn,
+    assumeNotNull,
+    coalesce,
+    equals,
+    floor_fn,
+    greater,
+    greaterOrEquals,
+    if_fn,
+    in_fn,
+    less,
+    lessOrEquals,
+    max2,
+    min2,
+    minus,
+    multiIf,
+    not_fn,
+    notEquals,
+    or_fn,
+    plus,
+    round_fn,
+)
 from .print import print_hog_string_output
+from .string import (
+    base64Decode,
+    base64Encode,
+    concat,
+    decodeURLComponent,
+    encodeURLComponent,
+    extractRegex,
+    match,
+    multiSearchAnyCaseInsensitive,
+    position,
+    positionCaseInsensitive,
+    splitByString,
+    startsWith,
+    substring,
+    trim,
+    trimLeft,
+    trimRight,
+    tryDecodeURLComponent,
+)
 
 if TYPE_CHECKING:
     from posthog.models import Team
@@ -140,198 +228,6 @@ def run(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], ti
     return response.results
 
 
-def jsonParse(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> Any:
-    return json.loads(args[0])
-
-
-def jsonStringify(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> str:
-    marked = set()
-
-    def json_safe(obj):
-        if isinstance(obj, dict) or isinstance(obj, list) or isinstance(obj, tuple):
-            if id(obj) in marked and not is_hog_callable(obj) and not is_hog_closure(obj):
-                return None
-            else:
-                marked.add(id(obj))
-                try:
-                    if isinstance(obj, dict):
-                        if is_hog_callable(obj):
-                            return f"fn<{obj['name']}({obj['argCount']})>"
-                        if is_hog_closure(obj):
-                            return f"fn<{obj['callable']['name']}({obj['callable']['argCount']})>"
-                        return {json_safe(k): json_safe(v) for k, v in obj.items()}
-                    elif isinstance(obj, list):
-                        return [json_safe(v) for v in obj]
-                    elif isinstance(obj, tuple):
-                        return tuple(json_safe(v) for v in obj)
-                finally:
-                    marked.remove(id(obj))
-        return obj
-
-    if len(args) > 1 and isinstance(args[1], int) and args[1] > 0:
-        return json.dumps(json_safe(args[0]), indent=args[1])
-    return json.dumps(json_safe(args[0]))
-
-
-def JSONHas(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> bool:
-    obj = args[0]
-    path = args[1:]
-    current = obj
-    for key in path:
-        currentParsed = current
-        if isinstance(current, str):
-            try:
-                currentParsed = json.loads(current)
-            except json.JSONDecodeError:
-                return False
-        if isinstance(currentParsed, dict):
-            if key not in currentParsed:
-                return False
-            current = currentParsed[key]
-        elif isinstance(currentParsed, list):
-            if isinstance(key, int):
-                if key < 0:
-                    if key < -len(currentParsed):
-                        return False
-                    current = currentParsed[len(currentParsed) + key]
-                elif key == 0:
-                    return False
-                else:
-                    if key > len(currentParsed):
-                        return False
-                    current = currentParsed[key - 1]
-            else:
-                return False
-        else:
-            return False
-    return True
-
-
-def isValidJSON(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> bool:
-    try:
-        json.loads(args[0])
-        return True
-    except json.JSONDecodeError:
-        return False
-
-
-def JSONLength(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> int:
-    obj = args[0]
-    path = args[1:]
-    try:
-        if isinstance(obj, str):
-            obj = json.loads(obj)
-    except json.JSONDecodeError:
-        return 0
-    if not isinstance(obj, dict) and not isinstance(obj, list):
-        return 0
-    current = get_nested_value(obj, path, nullish=True)
-    if isinstance(current, dict) or isinstance(current, list):
-        return len(current)
-    return 0
-
-
-def JSONExtractBool(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> bool:
-    obj = args[0]
-    path = args[1:]
-    try:
-        if isinstance(obj, str):
-            obj = json.loads(obj)
-    except json.JSONDecodeError:
-        return False
-    if len(path) > 0:
-        obj = get_nested_value(obj, path, nullish=True)
-    if isinstance(obj, bool):
-        return obj
-    return False
-
-
-def base64Encode(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> str:
-    import base64
-
-    return base64.b64encode(args[0].encode()).decode()
-
-
-def base64Decode(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> str:
-    import base64
-
-    return base64.b64decode(args[0].encode()).decode()
-
-
-def encodeURLComponent(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> str:
-    import urllib.parse
-
-    return urllib.parse.quote(args[0], safe="")
-
-
-def decodeURLComponent(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> str:
-    import urllib.parse
-
-    return urllib.parse.unquote(args[0])
-
-
-def tryDecodeURLComponent(
-    args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float
-) -> Optional[str]:
-    import re
-    import urllib.parse
-
-    s = args[0]
-    if not s:
-        return s
-
-    # JavaScript's decodeURIComponent throws on invalid percent-encoding
-    # Python's unquote is lenient, so check for % not followed by 2 hex digits
-    if re.search(r"%(?![0-9A-Fa-f]{2})", s):
-        return None
-
-    try:
-        return urllib.parse.unquote(s)
-    except Exception:
-        return None
-
-
-def trim(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> str:
-    char = str(args[1]) if len(args) > 1 and isinstance(args[1], str) else None
-    if len(args) > 1:
-        if char is None:
-            char = " "
-        if len(char) > 1:
-            return ""
-    return args[0].strip(char)
-
-
-def trimLeft(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> str:
-    char = str(args[1]) if len(args) > 1 and isinstance(args[1], str) else None
-    if len(args) > 1:
-        if char is None:
-            char = " "
-        if len(char) > 1:
-            return ""
-    return args[0].lstrip(char)
-
-
-def trimRight(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> str:
-    char = str(args[1]) if len(args) > 1 and isinstance(args[1], str) else None
-    if len(args) > 1:
-        if char is None:
-            char = " "
-        if len(char) > 1:
-            return ""
-    return args[0].rstrip(char)
-
-
-def splitByString(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> list:
-    separator = args[0]
-    string = args[1]
-    if len(args) > 2 and args[2] is not None:
-        parts = string.split(separator, args[2])
-        if len(parts) > args[2]:
-            return parts[: args[2]]
-        return parts
-    return string.split(separator)
-
-
 def generateUUIDv4(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> str:
     import uuid
 
@@ -340,95 +236,6 @@ def generateUUIDv4(args: list[Any], team: Optional["Team"], stdout: Optional[lis
 
 def randomFloat(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> float:
     return random.random()
-
-
-def keys(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> list:
-    obj = args[0]
-    if isinstance(obj, dict):
-        return list(obj.keys())
-    if isinstance(obj, list) or isinstance(obj, tuple):
-        return list(range(len(obj)))
-    return []
-
-
-def values(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> list:
-    obj = args[0]
-    if isinstance(obj, dict):
-        return list(obj.values())
-    if isinstance(obj, list) or isinstance(obj, tuple):
-        return list(obj)
-    return []
-
-
-def arrayPushBack(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> list:
-    arr = args[0]
-    item = args[1]
-    if not isinstance(arr, list):
-        return [item]
-    return [*arr, item]
-
-
-def arrayPushFront(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> list:
-    arr = args[0]
-    item = args[1]
-    if not isinstance(arr, list):
-        return [item]
-    return [item, *arr]
-
-
-def arrayPopBack(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> list:
-    arr = args[0]
-    if not isinstance(arr, list):
-        return []
-    return arr[:-1]
-
-
-def arrayPopFront(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> list:
-    arr = args[0]
-    if not isinstance(arr, list):
-        return []
-    return arr[1:]
-
-
-def arraySort(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> list:
-    arr = args[0]
-    if not isinstance(arr, list):
-        return []
-    return sorted(arr)
-
-
-def arrayReverse(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> list:
-    arr = args[0]
-    if not isinstance(arr, list):
-        return []
-    return arr[::-1]
-
-
-def arrayReverseSort(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> list:
-    arr = args[0]
-    if not isinstance(arr, list):
-        return []
-    return sorted(arr, reverse=True)
-
-
-def arrayStringConcat(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> str:
-    arr = args[0]
-    sep = args[1] if len(args) > 1 else ""
-    if not isinstance(arr, list):
-        return ""
-    return sep.join([str(s) for s in arr])
-
-
-def has(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> bool:
-    if len(args) < 2 or not isinstance(args[0], list):
-        return False
-    return args[1] in args[0]
-
-
-def _formatDateTime(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> Any:
-    if len(args) < 2:
-        raise ValueError("formatDateTime requires at least 2 arguments")
-    return formatDateTime(args[0], args[1], args[2] if len(args) > 2 else None)
 
 
 def _typeof(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> str:
@@ -459,535 +266,8 @@ def _typeof(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]]
     return "unknown"
 
 
-def apply_interval_to_datetime(dt: dict, interval: dict) -> dict:
-    # interval["unit"] in {"day", "hour", "minute", "month"}
-    if not (is_hog_date(dt) or is_hog_datetime(dt)):
-        raise ValueError("Expected a HogDate or HogDateTime")
-
-    zone = dt["zone"] if is_hog_datetime(dt) else "UTC"
-    if is_hog_datetime(dt):
-        base_dt = datetime.datetime.fromtimestamp(dt["dt"], datetime.UTC).replace(tzinfo=None)
-        base_dt = pytz.timezone(zone).localize(base_dt)
-    else:
-        base_dt = datetime.datetime(dt["year"], dt["month"], dt["day"], tzinfo=pytz.timezone(zone))
-
-    value = interval["value"]
-    unit = interval["unit"]
-
-    if unit == "day":
-        base_dt = base_dt + datetime.timedelta(days=value)
-    elif unit == "hour":
-        base_dt = base_dt + datetime.timedelta(hours=value)
-    elif unit == "minute":
-        base_dt = base_dt + datetime.timedelta(minutes=value)
-    elif unit == "second":
-        base_dt = base_dt + datetime.timedelta(seconds=value)
-    elif unit == "month":
-        # Add months by incrementing month/year
-        # Adding months can overflow year and month boundaries
-        # We'll do a rough calculation
-        year = base_dt.year
-        month = base_dt.month + value
-        day = base_dt.day
-        # adjust year and month
-        year += (month - 1) // 12
-        month = ((month - 1) % 12) + 1
-        # If day is invalid for the new month, clamp
-        # For simplicity, clamp to last valid day of month
-        # This matches ClickHouse dateAdd('month',...) behavior
-        while True:
-            try:
-                base_dt = base_dt.replace(year=year, month=month, day=day)
-                break
-            except ValueError:
-                day -= 1
-        # no need to add timedelta here
-    else:
-        raise ValueError(f"Unknown interval unit {unit}")
-
-    if is_hog_date(dt):
-        return {
-            "__hogDate__": True,
-            "year": base_dt.year,
-            "month": base_dt.month,
-            "day": base_dt.day,
-        }
-    else:
-        return {
-            "__hogDateTime__": True,
-            "dt": base_dt.timestamp(),
-            "zone": zone,
-        }
-
-
-def date_add(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> Any:
-    # dateAdd(unit, amount, datetime)
-    # unit: 'second','minute','hour','day','week','month','year'...
-    unit = args[0]
-    amount = args[1]
-    dt = args[2]
-
-    if unit in ["day", "hour", "minute", "second", "month"]:
-        pass
-    elif unit == "week":
-        # dateAdd('week', x, ...) = dateAdd('day', x*7, ...)
-        unit = "day"
-        amount = amount * 7
-    elif unit == "year":
-        # year intervals: adding year means 12 months
-        unit = "month"
-        amount = amount * 12
-    else:
-        raise ValueError(f"Unsupported interval unit: {unit}")
-
-    interval = to_hog_interval(amount, unit)
-    return apply_interval_to_datetime(dt, interval)
-
-
-def date_diff(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> Any:
-    # dateDiff(unit, start, end)
-    unit = args[0]
-    start = args[1]
-    end = args[2]
-
-    # Convert start/end to aware datetimes
-    def to_dt(obj):
-        if is_hog_datetime(obj):
-            z = obj["zone"]
-            return pytz.timezone(z).localize(
-                datetime.datetime.fromtimestamp(obj["dt"], datetime.UTC).replace(tzinfo=None)
-            )
-        elif is_hog_date(obj):
-            return pytz.UTC.localize(datetime.datetime(obj["year"], obj["month"], obj["day"]))
-        else:
-            # try parse string
-            d = datetime.datetime.fromisoformat(obj)
-            return d.replace(tzinfo=pytz.UTC)
-
-    start_dt = to_dt(start)
-    end_dt = to_dt(end)
-
-    diff = end_dt - start_dt
-    if unit == "day":
-        return diff.days
-    elif unit == "hour":
-        return int(diff.total_seconds() // 3600)
-    elif unit == "minute":
-        return int(diff.total_seconds() // 60)
-    elif unit == "second":
-        return int(diff.total_seconds())
-    elif unit == "week":
-        return diff.days // 7
-    elif unit == "month":
-        # approximate: count months difference
-        return (end_dt.year - start_dt.year) * 12 + (end_dt.month - start_dt.month)
-    elif unit == "year":
-        return end_dt.year - start_dt.year
-    else:
-        raise ValueError(f"Unsupported unit for dateDiff: {unit}")
-
-
-def date_trunc(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> Any:
-    # dateTrunc(unit, datetime)
-    unit = args[0]
-    dt = args[1]
-
-    if not is_hog_datetime(dt):
-        raise ValueError("Expected a DateTime for dateTrunc")
-
-    zone = dt["zone"]
-    base_dt = datetime.datetime.fromtimestamp(dt["dt"], datetime.UTC).replace(tzinfo=None)
-    base_dt = pytz.timezone(zone).localize(base_dt)
-
-    if unit == "year":
-        truncated = datetime.datetime(base_dt.year, 1, 1, tzinfo=base_dt.tzinfo)
-    elif unit == "month":
-        truncated = datetime.datetime(base_dt.year, base_dt.month, 1, tzinfo=base_dt.tzinfo)
-    elif unit == "day":
-        truncated = datetime.datetime(base_dt.year, base_dt.month, base_dt.day, tzinfo=base_dt.tzinfo)
-    elif unit == "hour":
-        truncated = datetime.datetime(base_dt.year, base_dt.month, base_dt.day, base_dt.hour, tzinfo=base_dt.tzinfo)
-    elif unit == "minute":
-        truncated = datetime.datetime(
-            base_dt.year, base_dt.month, base_dt.day, base_dt.hour, base_dt.minute, tzinfo=base_dt.tzinfo
-        )
-    else:
-        raise ValueError(f"Unsupported unit for dateTrunc: {unit}")
-
-    return {
-        "__hogDateTime__": True,
-        "dt": truncated.timestamp(),
-        "zone": zone,
-    }
-
-
-def coalesce(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> Any:
-    for a in args:
-        if a is not None:
-            return a
-    return None
-
-
-def assumeNotNull(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> Any:
-    if args[0] is None:
-        raise ValueError("Value is null in assumeNotNull")
-    return args[0]
-
-
-def equals(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> bool:
-    return args[0] == args[1]
-
-
-def greater(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> bool:
-    return args[0] > args[1]
-
-
-def greaterOrEquals(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> bool:
-    return args[0] >= args[1]
-
-
-def less(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> bool:
-    return args[0] < args[1]
-
-
-def lessOrEquals(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> bool:
-    return args[0] <= args[1]
-
-
-def notEquals(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> bool:
-    return args[0] != args[1]
-
-
-def not_fn(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> bool:
-    return not bool(args[0])
-
-
-def and_fn(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> bool:
-    return all(args)
-
-
-def or_fn(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> bool:
-    return any(args)
-
-
-def if_fn(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> Any:
-    return args[1] if args[0] else args[2]
-
-
-def in_fn(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> bool:
-    return args[0] in args[1] if isinstance(args[1], list | tuple) else False
-
-
-def min2(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> Any:
-    return args[0] if args[0] < args[1] else args[1]
-
-
-def max2(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> Any:
-    return args[0] if args[0] > args[1] else args[1]
-
-
-def plus(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> Any:
-    return args[0] + args[1]
-
-
-def minus(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> Any:
-    return args[0] - args[1]
-
-
-def multiIf(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> Any:
-    # multiIf(cond1, val1, cond2, val2, ..., default)
-    default = args[-1]
-    pairs = args[:-1]
-    for i in range(0, len(pairs), 2):
-        cond = pairs[i]
-        val = pairs[i + 1]
-        if cond:
-            return val
-    return default
-
-
-def floor_fn(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> Any:
-    return math.floor(args[0])
-
-
-def extract(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> Any:
-    # extract(part, datetime)
-    # part in { 'year', 'month', 'day', 'hour', 'minute', 'second' }
-    part = args[0]
-    val = args[1]
-
-    def to_dt(obj):
-        if is_hog_datetime(obj):
-            z = obj["zone"]
-            return pytz.timezone(z).localize(
-                datetime.datetime.fromtimestamp(obj["dt"], datetime.UTC).replace(tzinfo=None)
-            )
-        elif is_hog_date(obj):
-            return pytz.UTC.localize(datetime.datetime(obj["year"], obj["month"], obj["day"]))
-        else:
-            d = datetime.datetime.fromisoformat(obj)
-            return d.replace(tzinfo=pytz.UTC)
-
-    dt = to_dt(val)
-    if part == "year":
-        return dt.year
-    elif part == "month":
-        return dt.month
-    elif part == "day":
-        return dt.day
-    elif part == "hour":
-        return dt.hour
-    elif part == "minute":
-        return dt.minute
-    elif part == "second":
-        return dt.second
-    else:
-        raise ValueError(f"Unknown extract part: {part}")
-
-
-def round_fn(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> Any:
-    return round(args[0])
-
-
-def startsWith(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> bool:
-    return isinstance(args[0], str) and isinstance(args[1], str) and args[0].startswith(args[1])
-
-
-def substring(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> Any:
-    # substring(str, start, length)
-    # start is 1-based.
-    s = args[0]
-    start = args[1]
-    if not isinstance(s, str):
-        return ""
-    start_idx = start - 1
-    length = args[2] if len(args) > 2 else len(s) - start_idx
-    if start_idx < 0 or length < 0:
-        return ""
-    end_idx = start_idx + length
-    return s[start_idx:end_idx] if 0 <= start_idx < len(s) else ""
-
-
-def addDays(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> Any:
-    interval = to_hog_interval(args[1], "day")
-    return apply_interval_to_datetime(args[0], interval)
-
-
-def toIntervalDay(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> Any:
-    return to_hog_interval(args[0], "day")
-
-
-def toIntervalHour(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> Any:
-    return to_hog_interval(args[0], "hour")
-
-
-def toIntervalMinute(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> Any:
-    return to_hog_interval(args[0], "minute")
-
-
-def toIntervalMonth(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> Any:
-    return to_hog_interval(args[0], "month")
-
-
-def toYear(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> Any:
-    return extract(["year", args[0]], team, stdout, timeout)
-
-
-def toMonth_fn(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> Any:
-    return extract(["month", args[0]], team, stdout, timeout)
-
-
-def trunc_to_unit(dt: dict, unit: str, team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> dict:
-    # helper for toStartOfDay, etc.
-    if not is_hog_datetime(dt):
-        if is_hog_date(dt):
-            dt = toDateTime(f"{dt['year']:04d}-{dt['month']:02d}-{dt['day']:02d}")
-        else:
-            raise ValueError("Expected a Date or DateTime")
-
-    return date_trunc([unit, dt], team, stdout, timeout)
-
-
-def toStartOfDay(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> Any:
-    return trunc_to_unit(args[0], "day", team, stdout, timeout)
-
-
-def toStartOfHour(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> Any:
-    return trunc_to_unit(args[0], "hour", team, stdout, timeout)
-
-
-def toStartOfMonth(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> Any:
-    return trunc_to_unit(args[0], "month", team, stdout, timeout)
-
-
-def toStartOfWeek(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> Any:
-    dt = args[0]
-    if not is_hog_datetime(dt):
-        if is_hog_date(dt):
-            dt = toDateTime(f"{dt['year']}-{dt['month']:02d}-{dt['day']:02d}")
-        else:
-            raise ValueError("Expected a Date or DateTime")
-    base_dt = datetime.datetime.fromtimestamp(dt["dt"], datetime.UTC).replace(tzinfo=None)
-    zone = dt["zone"]
-    base_dt = pytz.timezone(zone).localize(base_dt)
-    weekday = base_dt.isoweekday()  # Monday=1, Sunday=7
-    start_of_week = base_dt - datetime.timedelta(days=weekday - 1)
-    start_of_week = start_of_week.replace(hour=0, minute=0, second=0, microsecond=0)
-    return {
-        "__hogDateTime__": True,
-        "dt": start_of_week.timestamp(),
-        "zone": zone,
-    }
-
-
-def toYYYYMM(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> Any:
-    y = toYear([args[0]], team, stdout, timeout)
-    m = toMonth_fn([args[0]], team, stdout, timeout)
-    return y * 100 + m
-
-
-def today(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> Any:
-    now_dt = datetime.datetime.now(tz=pytz.UTC)
-    return {
-        "__hogDate__": True,
-        "year": now_dt.year,
-        "month": now_dt.month,
-        "day": now_dt.day,
-    }
-
-
-def range_fn(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> Any:
-    # range(a,b) -> [a..b-1], range(x) -> [0..x-1]
-    if len(args) == 1:
-        return list(range(args[0]))
-    elif len(args) == 2:
-        return list(range(args[0], args[1]))
-    else:
-        raise ValueError("range function supports 1 or 2 arguments only")
-
-
-def JSONExtractGeneric(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> Any:
-    if len(args) < 2:
-        return None
-    obj = args[0]
-    try:
-        if isinstance(obj, str):
-            obj = json.loads(obj)
-    except json.JSONDecodeError:
-        return None
-    # Last argument is the return type (ClickHouse convention), which we ignore.
-    # Arguments between first and last are path components.
-    path = args[1:-1] if len(args) > 2 else []
-    val = get_nested_value(obj, path, True)
-    return val
-
-
-def JSONExtractArrayRaw(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> Any:
-    obj = args[0]
-    path = args[1:]
-    try:
-        if isinstance(obj, str):
-            obj = json.loads(obj)
-    except json.JSONDecodeError:
-        return None
-    val = get_nested_value(obj, path, True)
-    if isinstance(val, list):
-        return val
-    return None
-
-
-def JSONExtractFloat(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> Any:
-    obj = args[0]
-    path = args[1:]
-    try:
-        if isinstance(obj, str):
-            obj = json.loads(obj)
-    except json.JSONDecodeError:
-        return None
-    val = get_nested_value(obj, path, True)
-    try:
-        return float(val)
-    except (TypeError, ValueError):
-        return None
-
-
-def JSONExtractInt(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> Any:
-    obj = args[0]
-    path = args[1:]
-    try:
-        if isinstance(obj, str):
-            obj = json.loads(obj)
-    except json.JSONDecodeError:
-        return None
-    val = get_nested_value(obj, path, True)
-    try:
-        return int(val)
-    except (TypeError, ValueError):
-        return None
-
-
-def JSONExtractString(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> Any:
-    obj = args[0]
-    path = args[1:]
-    try:
-        if isinstance(obj, str):
-            obj = json.loads(obj)
-    except json.JSONDecodeError:
-        return None
-    val = get_nested_value(obj, path, True)
-    return str(val) if val is not None else None
-
-
-def multiSearchAnyCaseInsensitive(args: list[Any], team, stdout, timeout):
-    if args[0] is None or args[1] is None:
-        return 0
-    haystack = str(args[0]).lower()
-    needles = args[1] if isinstance(args[1], list) else []
-    return int(any(str(needle).lower() in haystack for needle in needles))
-
-
-def extractRegex(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> str:
-    """
-    Extract substring matching a regex pattern.
-    Matches ClickHouse extract(haystack, pattern) behavior:
-    - Returns first capture group if pattern has groups
-    - Returns whole match if no capture groups
-    - Returns empty string if no match
-    """
-    if args[0] is None or args[1] is None:
-        return ""
-    haystack = str(args[0])
-    pattern = str(args[1])
-    try:
-        match = re.search(pattern, haystack)
-        if not match:
-            return ""
-        if match.lastindex and match.lastindex >= 1:
-            return match.group(1) or ""
-        return match.group(0) or ""
-    except re.error:
-        return ""
-
-
-def match(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> bool:
-    if args[1] is None or args[0] is None:
-        return False
-    input_string = _require_string(args[0], "input", "match")
-    pattern = _require_string(args[1], "pattern", "match")
-    try:
-        return re.search(pattern, input_string) is not None
-    except re.error as e:
-        raise HogVMException(f"Invalid regex pattern: {e}") from e
-
-
 STL: dict[str, STLFunction] = {
-    "concat": STLFunction(
-        fn=lambda args, team, stdout, timeout: "".join(
-            [print_hog_string_output(arg) if arg is not None else "" for arg in args]
-        ),
-        minArgs=1,
-        maxArgs=None,
-    ),
+    "concat": STLFunction(fn=concat, minArgs=1, maxArgs=None),
     "match": STLFunction(fn=match, minArgs=2, maxArgs=2),
     "extractRegex": STLFunction(fn=extractRegex, minArgs=2, maxArgs=2),
     "like": STLFunction(fn=lambda args, team, stdout, timeout: like(args[0], args[1]), minArgs=2, maxArgs=2),
@@ -1032,22 +312,8 @@ STL: dict[str, STLFunction] = {
     "replaceAll": STLFunction(
         fn=lambda args, team, stdout, timeout: args[0].replace(args[1], args[2]), minArgs=3, maxArgs=3
     ),
-    "position": STLFunction(
-        fn=lambda args, team, stdout, timeout: (
-            (args[0].index(str(args[1])) + 1) if isinstance(args[0], str) and str(args[1]) in args[0] else 0
-        ),
-        minArgs=2,
-        maxArgs=2,
-    ),
-    "positionCaseInsensitive": STLFunction(
-        fn=lambda args, team, stdout, timeout: (
-            (args[0].lower().index(str(args[1]).lower()) + 1)
-            if isinstance(args[0], str) and str(args[1]).lower() in args[0].lower()
-            else 0
-        ),
-        minArgs=2,
-        maxArgs=2,
-    ),
+    "position": STLFunction(fn=position, minArgs=2, maxArgs=2),
+    "positionCaseInsensitive": STLFunction(fn=positionCaseInsensitive, minArgs=2, maxArgs=2),
     "trim": STLFunction(fn=trim, minArgs=1, maxArgs=2),
     "trimLeft": STLFunction(fn=trimLeft, minArgs=1, maxArgs=2),
     "trimRight": STLFunction(fn=trimRight, minArgs=1, maxArgs=2),
@@ -1095,13 +361,7 @@ STL: dict[str, STLFunction] = {
     ),
     "keys": STLFunction(fn=keys, minArgs=1, maxArgs=1),
     "values": STLFunction(fn=values, minArgs=1, maxArgs=1),
-    "indexOf": STLFunction(
-        fn=lambda args, team, stdout, timeout: (
-            (args[0].index(args[1]) + 1) if isinstance(args[0], list) and args[1] in args[0] else 0
-        ),
-        minArgs=2,
-        maxArgs=2,
-    ),
+    "indexOf": STLFunction(fn=indexOf, minArgs=2, maxArgs=2),
     "arrayPushBack": STLFunction(fn=arrayPushBack, minArgs=2, maxArgs=2),
     "arrayPushFront": STLFunction(fn=arrayPushFront, minArgs=2, maxArgs=2),
     "arrayPopBack": STLFunction(fn=arrayPopBack, minArgs=1, maxArgs=1),
