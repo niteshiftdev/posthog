@@ -190,6 +190,65 @@ class TestCursorBatchIterator:
         assert batches[3] == (3, [10])
         assert len(batches[-1][1]) == 1
 
+    def test_cursor_batch_iterator_max_batches(self):
+        calls = 0
+
+        def fn(cursor: int | None, batch_size: int) -> tuple[list[int], int]:
+            nonlocal calls
+            calls += 1
+            next_cursor = 1 if cursor is None else cursor + 1
+            return [calls], next_cursor
+
+        iterator = CursorBatchIterator(fn, 10, None, max_batches=2)
+        batches = list(iterator)
+        assert len(batches) == 2
+        assert batches == [(0, [1]), (1, [2])]
+        assert calls == 2
+
+    def test_cursor_batch_iterator_stuck_cursor_raises_value_error(self):
+        calls = 0
+
+        def batch_function(cursor: str | None, batch_size: int) -> tuple[list[int], str]:
+            nonlocal calls
+            calls += 1
+            return [1], "same"
+
+        iterator = CursorBatchIterator(batch_function, 10, None)
+        with pytest.raises(ValueError) as exc_info:
+            list(iterator)
+
+        assert calls == 2
+        assert "same" in str(exc_info.value)
+
+    def test_cursor_batch_iterator_normal_advancing_cursor_with_max_batches_unset(self):
+        data = [10, 20, 30, 40, 50]
+
+        def fetch_page(cursor: int | None, batch_size: int) -> tuple[list[int], int | None]:
+            current = 0 if cursor is None else cursor
+            batch = data[current : current + batch_size]
+            next_cursor = current + len(batch) if batch else None
+            return batch, next_cursor
+
+        iterator = CursorBatchIterator(fetch_page, batch_size=2, initial_cursor=None)
+        batches = list(iterator)
+        assert len(batches) == 3
+        assert batches[0] == (0, [10, 20])
+        assert batches[1] == (1, [30, 40])
+        assert batches[2] == (2, [50])
+
+    def test_cursor_batch_iterator_max_batches_larger_than_total_batches(self):
+        data = [1, 2, 3, 4, 5]
+
+        def fetch_page(cursor: int | None, batch_size: int) -> tuple[list[int], int | None]:
+            current = 0 if cursor is None else cursor
+            batch = data[current : current + batch_size]
+            next_cursor = current + len(batch) if batch else None
+            return batch, next_cursor
+
+        unbounded_batches = list(CursorBatchIterator(fetch_page, batch_size=2, initial_cursor=None))
+        capped_batches = list(CursorBatchIterator(fetch_page, batch_size=2, initial_cursor=None, max_batches=100))
+        assert capped_batches == unbounded_batches
+
 
 class TestBatchIterator:
     def test_batch_size_must_be_positive(self):

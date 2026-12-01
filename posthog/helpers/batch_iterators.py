@@ -85,17 +85,26 @@ class CursorBatchIterator(BatchIterator[T]):
         batch_function: Callable[[Any, int], tuple[list[T], Any]],
         batch_size: int,
         initial_cursor: Any,
+        max_batches: int | None = None,
     ):
         super().__init__(batch_size)
         self.batch_function = batch_function
         self.initial_cursor = initial_cursor
+        self.max_batches = max_batches
 
     def __iter__(self) -> Iterator[tuple[int, list[T]]]:
         cursor = self.initial_cursor
         batch_index = 0
-        while True:
+        has_previous_cursor = False
+        previous_cursor: Any = None
+
+        while self.max_batches is None or batch_index < self.max_batches:
             batch_data, cursor = self.batch_function(cursor, self.batch_size)
             if not batch_data:
                 break
+            if has_previous_cursor and cursor == previous_cursor:
+                raise ValueError(f"Cursor did not advance from {cursor!r}")
+            has_previous_cursor = True
+            previous_cursor = cursor
             yield batch_index, batch_data
             batch_index += 1
