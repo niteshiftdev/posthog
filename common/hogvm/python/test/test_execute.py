@@ -1224,3 +1224,20 @@ class TestBytecodeExecute:
             assert result == expected, (
                 f"Template '{template}' should produce {expected!r}, got {result!r} ({type(result).__name__})"
             )
+
+    @parameterized.expand(
+        [
+            ("valid", "'aGVsbG8='", "hello"),
+            ("invalid_characters", "'not base64!!'", ""),
+            ("missing_padding", "'aGVsbG8'", "hello"),
+            ("inner_whitespace", "'aGVs bG8='", "hello"),
+            ("url_safe_characters", "'Pz8-'", "??>"),
+            ("data_after_padding", "'aGVsbG8=aGk='", "hello"),
+            ("impossible_length", "'a'", ""),
+            ("empty", "''", ""),
+            ("invalid_utf8", "'/w=='", ""),
+            ("null", "null", ""),
+        ]
+    )
+    def test_try_base64_decode(self, _name: str, arg: str, expected: str) -> None:
+        assert self._run_program(f"return tryBase64Decode({arg})") == expected

@@ -2,7 +2,9 @@ import re
 import json
 import math
 import time
+import base64
 import random
+import binascii
 import datetime
 import dataclasses
 from collections.abc import Callable
@@ -256,6 +258,24 @@ def base64Decode(args: list[Any], team: Optional["Team"], stdout: Optional[list[
     import base64
 
     return base64.b64decode(args[0].encode()).decode()
+
+
+_BASE64_WHITESPACE_RE = re.compile(r"\s+")
+_BASE64_ALPHABET_RE = re.compile(r"^[A-Za-z0-9+/]*$")
+
+
+def tryBase64Decode(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> str:
+    value = args[0]
+    if not isinstance(value, str):
+        return ""
+    # Node's Buffer decoder skips whitespace, maps URL-safe characters, stops at the first "=", and needs no padding.
+    data = _BASE64_WHITESPACE_RE.sub("", value).replace("-", "+").replace("_", "/").split("=", 1)[0]
+    if not _BASE64_ALPHABET_RE.match(data):
+        return ""
+    try:
+        return base64.b64decode(data + "=" * (-len(data) % 4)).decode("utf-8")
+    except (binascii.Error, UnicodeDecodeError):
+        return ""
 
 
 def encodeURLComponent(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> str:
@@ -1023,6 +1043,7 @@ STL: dict[str, STLFunction] = {
     "JSONExtractBool": STLFunction(fn=JSONExtractBool, minArgs=1, maxArgs=None),
     "base64Encode": STLFunction(fn=base64Encode, minArgs=1, maxArgs=1),
     "base64Decode": STLFunction(fn=base64Decode, minArgs=1, maxArgs=1),
+    "tryBase64Decode": STLFunction(fn=tryBase64Decode, minArgs=1, maxArgs=1),
     "encodeURLComponent": STLFunction(fn=encodeURLComponent, minArgs=1, maxArgs=1),
     "decodeURLComponent": STLFunction(fn=decodeURLComponent, minArgs=1, maxArgs=1),
     "tryDecodeURLComponent": STLFunction(fn=tryDecodeURLComponent, minArgs=1, maxArgs=1),
