@@ -258,6 +258,22 @@ def base64Decode(args: list[Any], team: Optional["Team"], stdout: Optional[list[
     return base64.b64decode(args[0].encode()).decode()
 
 
+def tryBase64Decode(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> str:
+    import base64
+
+    try:
+        s = args[0]
+        if not isinstance(s, str):
+            return ""
+        s_clean = s.strip()
+        missing_padding = len(s_clean) % 4
+        if missing_padding:
+            s_clean += "=" * (4 - missing_padding)
+        return base64.b64decode(s_clean.encode(), validate=True).decode("utf-8")
+    except Exception:
+        return ""
+
+
 def encodeURLComponent(args: list[Any], team: Optional["Team"], stdout: Optional[list[str]], timeout: float) -> str:
     import urllib.parse
 
@@ -1023,6 +1039,7 @@ STL: dict[str, STLFunction] = {
     "JSONExtractBool": STLFunction(fn=JSONExtractBool, minArgs=1, maxArgs=None),
     "base64Encode": STLFunction(fn=base64Encode, minArgs=1, maxArgs=1),
     "base64Decode": STLFunction(fn=base64Decode, minArgs=1, maxArgs=1),
+    "tryBase64Decode": STLFunction(fn=tryBase64Decode, minArgs=1, maxArgs=1),
     "encodeURLComponent": STLFunction(fn=encodeURLComponent, minArgs=1, maxArgs=1),
     "decodeURLComponent": STLFunction(fn=decodeURLComponent, minArgs=1, maxArgs=1),
     "tryDecodeURLComponent": STLFunction(fn=tryDecodeURLComponent, minArgs=1, maxArgs=1),

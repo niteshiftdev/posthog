@@ -1224,3 +1224,21 @@ class TestBytecodeExecute:
             assert result == expected, (
                 f"Template '{template}' should produce {expected!r}, got {result!r} ({type(result).__name__})"
             )
+
+    def test_try_base64_decode(self):
+        # Valid input
+        assert self._run("tryBase64Decode('aGVsbG8=')") == "hello"
+        assert self._run("tryBase64Decode('aGk=')") == "hi"
+
+        # Invalid input returns empty string
+        assert self._run("tryBase64Decode('not base64!!')") == ""
+
+        # Compiling a Hog program that uses tryBase64Decode raises no "not implemented" error
+        assert self._run_program("return tryBase64Decode('aGk=');") == "hi"
+
+        # Edge cases matching TS Buffer.from(..., 'base64').toString() behavior
+        assert self._run("tryBase64Decode('aGVsbG8')") == "hello"  # unpadded / missing padding
+        assert self._run("tryBase64Decode('')") == ""  # empty string
+        assert self._run("tryBase64Decode('  aGVsbG8=\\n')") == "hello"  # surrounding whitespace
+        assert self._run("tryBase64Decode(null)") == ""  # non-string / null
+        assert self._run("tryBase64Decode(123)") == ""  # non-string / number
