@@ -60,6 +60,52 @@ function LiveUserCountTooltipContent({
     )
 }
 
+function useLiveCountStream(pollIntervalMs: number = 30000): {
+    liveUserCount: number | null
+    activeRecordings: number | null
+} {
+    const { liveUserCount, activeRecordings } = useValues(liveUserCountLogic({ pollIntervalMs }))
+    const { pauseStream, resumeStream } = useActions(liveUserCountLogic({ pollIntervalMs }))
+
+    const { isVisible } = usePageVisibility()
+    useEffect(() => {
+        if (isVisible) {
+            resumeStream()
+        } else {
+            pauseStream()
+        }
+    }, [isVisible, resumeStream, pauseStream])
+
+    return { liveUserCount, activeRecordings }
+}
+
+interface LiveCountPillProps {
+    count: number
+    icon: React.ReactNode
+    dataAttr: string
+    label: React.ReactNode
+}
+
+function LiveCountPill({ count, icon, dataAttr, label }: LiveCountPillProps): JSX.Element {
+    const isActive = count > 0
+
+    return (
+        <div
+            className={cn(
+                'flex items-center gap-1.5 px-2 py-1 rounded-md transition-colors',
+                isActive ? 'bg-success-highlight' : 'bg-border-light'
+            )}
+        >
+            <div className={cn('live-user-indicator', isActive ? 'online' : 'offline')} />
+            {icon}
+            <span className="text-xs font-medium whitespace-nowrap" data-attr={dataAttr}>
+                <strong>{humanFriendlyLargeNumber(count)}</strong>
+            </span>
+            <span className="hidden min-[660px]:inline">{label}</span>
+        </div>
+    )
+}
+
 interface LiveCountProps {
     pollIntervalMs?: number
 }
@@ -75,19 +121,7 @@ export function LiveUserCount({
     docLink,
     showUpdatedTimeInTooltip = true,
 }: LiveUserCountProps): JSX.Element | null {
-    const { liveUserCount } = useValues(liveUserCountLogic({ pollIntervalMs }))
-    const { pauseStream, resumeStream } = useActions(liveUserCountLogic({ pollIntervalMs }))
-
-    const { isVisible } = usePageVisibility()
-    useEffect(() => {
-        if (isVisible) {
-            resumeStream()
-        } else {
-            pauseStream()
-        }
-    }, [isVisible, resumeStream, pauseStream])
-
-    const isOnline = (liveUserCount ?? 0) > 0
+    const { liveUserCount } = useLiveCountStream(pollIntervalMs)
 
     return liveUserCount === null ? null : (
         <Tooltip
@@ -101,37 +135,18 @@ export function LiveUserCount({
             delayMs={0}
             docLink={docLink}
         >
-            <div
-                className={cn(
-                    'flex items-center gap-1.5 px-2 py-1 rounded-md transition-colors',
-                    isOnline ? 'bg-success-highlight' : 'bg-border-light'
-                )}
-            >
-                <div className={cn('live-user-indicator', isOnline ? 'online' : 'offline')} />
-                <IconPerson className="size-4 shrink-0 min-[660px]:hidden" />
-                <span className="text-xs font-medium whitespace-nowrap" data-attr="web-analytics-live-user-count">
-                    <strong>{humanFriendlyLargeNumber(liveUserCount)}</strong>
-                </span>
-                <span className="hidden min-[660px]:inline">recently online</span>
-            </div>
+            <LiveCountPill
+                count={liveUserCount}
+                icon={<IconPerson className="size-4 shrink-0 min-[660px]:hidden" />}
+                dataAttr="web-analytics-live-user-count"
+                label="recently online"
+            />
         </Tooltip>
     )
 }
 
 export function LiveRecordingsCount({ pollIntervalMs = 30000 }: LiveCountProps): JSX.Element | null {
-    const { activeRecordings } = useValues(liveUserCountLogic({ pollIntervalMs }))
-    const { pauseStream, resumeStream } = useActions(liveUserCountLogic({ pollIntervalMs }))
-
-    const { isVisible } = usePageVisibility()
-    useEffect(() => {
-        if (isVisible) {
-            resumeStream()
-        } else {
-            pauseStream()
-        }
-    }, [isVisible, resumeStream, pauseStream])
-
-    const hasRecordings = (activeRecordings ?? 0) > 0
+    const { activeRecordings } = useLiveCountStream(pollIntervalMs)
 
     if (activeRecordings === null) {
         return null
@@ -146,21 +161,12 @@ export function LiveRecordingsCount({ pollIntervalMs = 30000 }: LiveCountProps):
             }
             placement="right"
         >
-            <div
-                className={cn(
-                    'flex items-center gap-1.5 px-2 py-1 rounded-md transition-colors',
-                    hasRecordings ? 'bg-success-highlight' : 'bg-border-light'
-                )}
-            >
-                <div className={cn('live-user-indicator', hasRecordings ? 'online' : 'offline')} />
-                <IconVideoCamera className="size-4 shrink-0 min-[660px]:hidden" />
-                <span className="text-xs font-medium whitespace-nowrap" data-attr="live-recordings-count">
-                    <strong>{humanFriendlyLargeNumber(activeRecordings)}</strong>
-                </span>
-                <span className="hidden min-[660px]:inline">
-                    recently active {pluralize(activeRecordings, 'recording', undefined, false)}
-                </span>
-            </div>
+            <LiveCountPill
+                count={activeRecordings}
+                icon={<IconVideoCamera className="size-4 shrink-0 min-[660px]:hidden" />}
+                dataAttr="live-recordings-count"
+                label={`recently active ${pluralize(activeRecordings, 'recording', undefined, false)}`}
+            />
         </Tooltip>
     )
 }
